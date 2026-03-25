@@ -1,0 +1,5 @@
+keyboard==0.13.5
+obsws-python==1.8.0
+opencv-python==4.13.0.92
+pytest==9.0.2
+

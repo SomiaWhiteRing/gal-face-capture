@@ -1,0 +1,33 @@
+hotkey = "num 5"
+# Runtime hotkeys:
+# - Numpad5 captures an image.
+# - Numpad0 toggles debug mode.
+# - In debug mode, Left/Right/Up/Down/PageUp/PageDown update crop values
+#   for future captures and immediately write them into config.toml.
+
+[obs]
+host = "127.0.0.1"
+port = 4455
+password = ""
+timeout_seconds = 3.0
+
+[crop]
+scale = 2.2
+# Ratios of the final square crop size.
+# Positive offset_x moves the face right in the final image.
+# Positive offset_y moves the face down in the final image.
+# Debug mode key steps:
+# - Left/Right: offset_x -/+ 0.02
+# - Up/Down: offset_y -/+ 0.02
+# - PageUp/PageDown: scale +/- 0.1
+# - Hold Shift for 5x steps, Ctrl for 0.5x steps.
+offset_x = 0.0
+offset_y = 0.0
+
+[output]
+dir = "captures"
+size = 180
+failed_dir = "captures/_failed"
+
+[assets]
+anime_face_cascade = "assets/lbpcascade_animeface.xml"

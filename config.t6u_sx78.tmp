@@ -1,0 +1,23 @@
+hotkey = "num 5"
+
+[obs]
+host = "127.0.0.1"
+port = 4455
+password = ""
+timeout_seconds = 3.0
+
+
+[crop]
+scale = 1.6
+offset_x = -0.26
+offset_y = 0.16
+
+
+[output]
+dir = "captures"
+size = 180
+failed_dir = "captures/_failed"
+
+
+[assets]
+anime_face_cascade = "assets/lbpcascade_animeface.xml"
