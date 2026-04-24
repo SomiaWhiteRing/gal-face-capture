@@ -1,60 +1,76 @@
 # game-face-capture
 
-Windows-only Python script that grabs the current OBS program scene, detects the largest anime face, crops a square around it, and saves a `180x180` PNG for QQ emoji use.
+[English](README.en.md)
 
-## Setup
+Windows 专用 Python 脚本：从 OBS 当前节目场景抓图，检测动漫人脸，按正方形裁剪并保存为 `180x180` PNG，方便制作 QQ 表情。
 
-1. Install Python 3.11+.
-2. Install dependencies:
+## 安装
+
+1. 安装 Python 3.11+。
+2. 安装依赖：
 
 ```powershell
 python -m pip install -r requirements.txt
 ```
 
-3. Download the YOLOv8 anime-face model:
+3. 下载 YOLOv8 动漫人脸权重：
 
 ```powershell
 python scripts/download_anime_face_model.py
 ```
 
-4. Copy `config.example.toml` to `config.toml` if you want custom settings.
+4. 如需自定义设置，将 `config.example.toml` 复制为 `config.toml`。
 
-The default detector is now `Fuyucch1/yolov8_animeface`, which is trained for anime faces and avoids many LBP cascade false positives on hair, UI, and background shapes. The old `lbpcascade_animeface.xml` detector is still kept as a fallback.
+默认检测器使用 `Fuyucch1/yolov8_animeface`，相比旧的 LBP 级联模型，更不容易把头发、UI、背景形状误识别成人脸。旧的 `lbpcascade_animeface.xml` 仍保留为 fallback。
 
-## Usage
+## 模型权重
 
-Run once for a quick validation:
+- 权重默认下载到 `assets/yolov8x6_animeface.pt`。
+- 该权重文件较大，已加入 `.gitignore`，不会提交到 Git。
+- 程序通过 `[assets].anime_face_model` 加载权重路径：
+
+```toml
+[assets]
+anime_face_model = "assets/yolov8x6_animeface.pt"
+anime_face_cascade = "assets/lbpcascade_animeface.xml"
+```
+
+- 如果权重不存在，先运行 `python scripts/download_anime_face_model.py`。
+- 如果想换模型文件，把新权重放到任意路径，再修改 `anime_face_model` 即可。
+
+## 使用
+
+快速运行一次用于验证：
 
 ```powershell
 python main.py --once
 ```
 
-Run in hotkey mode:
+热键模式：
 
 ```powershell
 python main.py
 ```
 
-Default hotkeys:
+默认热键：
 
-- `Numpad5`: capture and save a face crop
-- `Numpad0`: toggle debug mode
+- `Numpad5`：截图并保存人脸裁剪图
+- `Numpad0`：开启/关闭 debug 模式
 
-When debug mode is enabled, the script captures these keys and applies the new crop values to future captures immediately:
+debug 模式开启后，以下小键盘按键会立即调整后续裁剪参数，并写回当前配置文件：
 
-- `Numpad4/Numpad6`: `crop.offset_x +=/- 0.02`
-- `Numpad8/Numpad2`: `crop.offset_y -=/+ 0.02`
-- `Numpad9/Numpad3`: `crop.scale +=/- 0.1`
-- `Numpad1/Numpad7`: switch between detected characters in the current preview frame
-- Hold `Shift` for 5x steps
-- Hold `Ctrl` for 0.5x steps
+- `Numpad4/Numpad6`：`crop.offset_x +=/- 0.02`
+- `Numpad8/Numpad2`：`crop.offset_y -=/+ 0.02`
+- `Numpad9/Numpad3`：`crop.scale +=/- 0.1`
+- `Numpad1/Numpad7`：在当前预览帧检测到的多个角色之间切换
+- 按住 `Shift` 为 5 倍步长
+- 按住 `Ctrl` 为 0.5 倍步长
 
-Debug-mode updates are written back into the active config file immediately. If you started with the default `config.toml` path and the file does not exist yet, the first debug adjustment will create it.
-While debug mode is enabled, a preview window also shows the current OBS program frame with a live crop rectangle overlay. The preview uses a smaller JPEG screenshot path so overlay updates stay responsive while you tune.
+debug 模式会实时写回配置。如果使用默认 `config.toml` 且文件尚不存在，第一次调整会自动创建。debug 窗口会显示 OBS 当前节目画面、检测框、最终裁剪框，以及右上角 `180x180` 预览图。
 
-## Config
+## 配置
 
-`config.toml` supports these keys:
+`config.toml` 支持以下配置：
 
 ```toml
 hotkey = "num 5"
@@ -102,30 +118,30 @@ anime_face_model = "assets/yolov8x6_animeface.pt"
 anime_face_cascade = "assets/lbpcascade_animeface.xml"
 ```
 
-`crop.offset_x` and `crop.offset_y` are ratios of the final square crop size.
+`crop.offset_x` 和 `crop.offset_y` 是相对最终正方形裁剪边长的比例：
 
-- `0.0` means the face stays centered.
-- Positive `offset_x` moves the face right in the final image.
-- Positive `offset_y` moves the face down in the final image.
-- `crop.scale` is clamped to `1.0` through `6.0`.
-- `crop.offset_x` and `crop.offset_y` are clamped to `-1.0` through `1.0`.
+- `0.0` 表示人脸居中。
+- 正数 `offset_x` 会让人脸在最终图片中向右移动。
+- 正数 `offset_y` 会让人脸在最终图片中向下移动。
+- `crop.scale` 会限制在 `1.0` 到 `6.0`。
+- `crop.offset_x` 和 `crop.offset_y` 会限制在 `-1.0` 到 `1.0`。
 
-## Notes
+## 说明
 
-- OBS 28+ already includes obs-websocket. This project connects to `127.0.0.1:4455` by default.
-- If OBS or the game is running as Administrator, run this script with the same privilege level or the global hotkey may not fire.
-- When face detection fails, the raw screenshot is saved into `captures/_failed` for tuning.
-- Debug mode only listens to real numpad keys for `Numpad1/4/6/7/8/2/9/3`; main keyboard digits and arrow keys are ignored.
-- Debug mode opens a live preview window: yellow shows the detected face, green shows the final crop, and the top-right thumbnail shows the resulting `180x180` output.
-- YOLO settings live under `[detector]`; raise `confidence` to reduce false positives, or lower it if small/partial faces are missed.
-- `device = "cuda:0"` uses the first NVIDIA GPU; set it to `"cpu"` if CUDA is unavailable.
-- `preview_image_size` keeps debug preview responsive while full captures use `image_size`.
-- `stabilize_iou`, `stabilize_center_ratio`, `stabilize_similarity`, and `stabilize_missing_frames` keep the debug box steady when small animated UI elements affect detection.
-- `preview_render_fps = 60` makes the debug window repaint at 60 FPS; `preview_detection_interval = 0.0` starts the next OBS screenshot/detection as soon as the previous one finishes.
-- Set `detector.backend = "cascade"` to force the old LBP detector for comparison.
-- Logs are written to `logs/game-face-capture.log`; keep `logging.level = "INFO"` while diagnosing preview, hotkey, or detector issues.
+- OBS 28+ 已内置 obs-websocket；本项目默认连接 `127.0.0.1:4455`。
+- 如果 OBS 或游戏以管理员身份运行，本脚本也需要以相同权限运行，否则全局热键可能不触发。
+- 检测失败时，原始截图会保存到 `captures/_failed`，方便调参。
+- debug 模式只监听真实小键盘的 `Numpad1/4/6/7/8/2/9/3`；主键盘数字键和方向键会被忽略。
+- debug 窗口中：黄色为当前选中的检测框，灰色为其他候选角色，绿色为最终裁剪框，右上角为 `180x180` 输出预览。
+- YOLO 参数在 `[detector]` 下；提高 `confidence` 可减少误检，降低它可减少漏检小脸/侧脸。
+- `device = "cuda:0"` 使用第一张 NVIDIA GPU；如果没有 CUDA，可改为 `"cpu"`。
+- `preview_image_size` 控制 debug 检测输入尺寸；越小越快，但精度可能下降。
+- `stabilize_iou`、`stabilize_center_ratio`、`stabilize_similarity` 和 `stabilize_missing_frames` 用于减少动画 UI 导致的检测框闪烁。
+- `preview_render_fps = 60` 让 debug 窗口按 60 FPS 重绘；`preview_detection_interval = 0.0` 表示上一轮 OBS 截图/检测完成后立刻开始下一轮。
+- 设置 `detector.backend = "cascade"` 可强制使用旧 LBP 检测器做对比。
+- 日志写入 `logs/game-face-capture.log`；排查问题时可临时设置 `logging.level = "DEBUG"`。
 
-## Tests
+## 测试
 
 ```powershell
 pytest

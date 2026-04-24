@@ -5,3 +5,4 @@ __pycache__/
 captures/
 config.toml
 logs/
+assets/yolov8x6_animeface.pt
