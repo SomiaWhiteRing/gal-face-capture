@@ -10,7 +10,13 @@ from typing import Any
 import cv2
 import keyboard
 
-from anime_face_detector import AnimeFaceDetector, DetectorSettings, FaceBox
+from anime_face_detector import (
+    AnimeFaceDetector,
+    DetectorSettings,
+    FaceBox,
+    YoloAnimeFaceDetector,
+    YoloDetectorSettings,
+)
 from cropper import (
     build_timestamped_path,
     compute_square_crop,
@@ -58,7 +64,17 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "failed_dir": "captures/_failed",
     },
     "assets": {
+        "anime_face_model": "assets/yolov8x6_animeface.pt",
         "anime_face_cascade": "assets/lbpcascade_animeface.xml",
+    },
+    "detector": {
+        "backend": "yolo",
+        "confidence": 0.35,
+        "iou": 0.5,
+        "image_size": 960,
+        "preview_image_size": 640,
+        "device": "cuda:0",
+        "fallback_to_cascade": True,
     },
 }
 
@@ -78,7 +94,15 @@ class AppConfig:
     output_dir: Path
     output_size: int
     failed_dir: Path
+    detector_backend: str
+    model_path: Path
     cascade_path: Path
+    detector_confidence: float
+    detector_iou: float
+    detector_image_size: int
+    detector_preview_image_size: int
+    detector_device: str | None
+    fallback_to_cascade: bool
 
 
 class FaceCaptureApp:
@@ -90,29 +114,16 @@ class FaceCaptureApp:
         self._detector_lock = threading.Lock()
         self._preview_detector_lock = threading.Lock()
         self._capture = ObsProgramCapture(config.obs)
-        self._detector = AnimeFaceDetector(config.cascade_path)
-        self._preview_detector = AnimeFaceDetector(
-            config.cascade_path,
-            DetectorSettings(
-                scale_factor=1.07,
-                min_neighbors=5,
-                min_size=(24, 24),
-                min_size_ratio=0.055,
-                fallback_min_neighbors=5,
-                fallback_min_size_ratio=0.055,
-                upscale_factor=1.0,
-                retry_angles=(),
-                min_area_ratio=0.0015,
-                lower_region_start_ratio=0.78,
-                lower_region_min_area_ratio=0.01,
-            ),
-        )
+        self._detector = build_detector(config, fast=False)
+        self._preview_detector = build_detector(config, fast=True)
         self._debug_enabled = False
         self._debug_hotkeys: list[int] = []
         self._preview_lock = threading.Lock()
         self._preview_frame = None
         self._preview_scene_name = ""
         self._preview_face_box: FaceBox | None = None
+        self._preview_face_boxes: list[FaceBox] = []
+        self._selected_face_index = 0
         self._preview_status_message: str | None = None
         self._preview_needs_redraw = False
         self._preview_next_refresh_at = 0.0
@@ -215,20 +226,43 @@ class FaceCaptureApp:
             return
 
         bindings = {
-            "left": "left",
-            "right": "right",
-            "up": "up",
-            "down": "down",
-            "page up": "pageup",
-            "page down": "pagedown",
+            "num 1": "previous_face",
+            "num 6": "left",
+            "num 4": "right",
+            "num 2": "up",
+            "num 8": "down",
+            "num 9": "pageup",
+            "num 7": "next_face",
+            "num 3": "pagedown",
         }
         for hotkey_name, action in bindings.items():
             handle = keyboard.add_hotkey(
                 hotkey_name,
-                lambda debug_action=action: self._adjust_crop(debug_action),
+                lambda debug_action=action: self._handle_debug_action(debug_action),
                 suppress=True,
             )
             self._debug_hotkeys.append(handle)
+
+    def _handle_debug_action(self, action: str) -> None:
+        if action == "previous_face":
+            self._select_relative_face(-1)
+            return
+        if action == "next_face":
+            self._select_relative_face(1)
+            return
+        self._adjust_crop(action)
+
+    def _select_relative_face(self, step: int) -> None:
+        with self._preview_lock:
+            face_count = len(self._preview_face_boxes)
+            if face_count == 0:
+                print("No alternate anime face detected in current preview frame.")
+                return
+            self._selected_face_index = (self._selected_face_index + step) % face_count
+            self._preview_face_box = self._preview_face_boxes[self._selected_face_index]
+            self._preview_needs_redraw = True
+            selected = self._selected_face_index + 1
+        print(f"Selected character {selected}/{face_count}")
 
     def _unregister_debug_hotkeys(self) -> None:
         for handle in self._debug_hotkeys:
@@ -277,11 +311,39 @@ class FaceCaptureApp:
 
     def _detect_largest_face(self, frame: Any) -> FaceBox | None:
         with self._detector_lock:
-            return self._detector.detect_largest_face(frame)
+            face_boxes = self._detect_faces(frame, fast=False)
+        return self._select_configured_face(face_boxes)
 
     def _detect_preview_face(self, frame: Any) -> FaceBox | None:
         with self._preview_detector_lock:
-            return self._preview_detector.detect_largest_face_fast(frame)
+            face_boxes = self._detect_faces(frame, fast=True)
+        with self._preview_lock:
+            self._preview_face_boxes = face_boxes
+            self._selected_face_index = clamp_face_index(
+                self._selected_face_index,
+                len(face_boxes),
+            )
+        return self._select_configured_face(face_boxes)
+
+    def _detect_preview_faces(self, frame: Any) -> list[FaceBox]:
+        with self._preview_detector_lock:
+            return self._detect_faces(frame, fast=True)
+
+    def _detect_faces(self, frame: Any, *, fast: bool) -> list[FaceBox]:
+        detector = self._preview_detector if fast else self._detector
+        if fast and hasattr(detector, "detect_faces_fast"):
+            return detector.detect_faces_fast(frame)
+        if hasattr(detector, "detect_faces"):
+            return detector.detect_faces(frame)
+        face_box = detector.detect_largest_face_fast(frame) if fast else detector.detect_largest_face(frame)
+        return [] if face_box is None else [face_box]
+
+    def _select_configured_face(self, face_boxes: list[FaceBox]) -> FaceBox | None:
+        if not face_boxes:
+            return None
+        with self._preview_lock:
+            selected_index = clamp_face_index(self._selected_face_index, len(face_boxes))
+        return face_boxes[selected_index]
 
     def _tick_debug_preview(self) -> None:
         if not self._debug_enabled:
@@ -314,13 +376,26 @@ class FaceCaptureApp:
     def _refresh_debug_preview_worker(self) -> None:
         try:
             scene_name, frame = self._capture_preview_frame()
-            face_box = self._detect_preview_face(frame)
+            with self._preview_lock:
+                self._preview_frame = frame
+                self._preview_scene_name = scene_name
+                self._preview_face_box = None
+                self._preview_face_boxes = []
+                self._preview_status_message = "Detecting anime face..."
+                self._preview_needs_redraw = True
+            face_boxes = self._detect_preview_faces(frame)
+            face_box = self._select_configured_face(face_boxes)
             status_message = None
             if face_box is None:
                 status_message = "No anime face detected in current frame"
             with self._preview_lock:
                 self._preview_frame = frame
                 self._preview_scene_name = scene_name
+                self._preview_face_boxes = face_boxes
+                self._selected_face_index = clamp_face_index(
+                    self._selected_face_index,
+                    len(face_boxes),
+                )
                 self._preview_face_box = face_box
                 self._preview_status_message = status_message
                 self._preview_needs_redraw = True
@@ -332,6 +407,7 @@ class FaceCaptureApp:
                 self._preview_frame = None
                 self._preview_scene_name = ""
                 self._preview_face_box = None
+                self._preview_face_boxes = []
                 self._preview_status_message = f"Preview capture failed: {error}"
                 self._preview_needs_redraw = True
                 self._preview_next_refresh_at = (
@@ -346,6 +422,8 @@ class FaceCaptureApp:
             frame = self._preview_frame
             scene_name = self._preview_scene_name
             face_box = self._preview_face_box
+            face_boxes = list(self._preview_face_boxes)
+            selected_face_index = self._selected_face_index
             status_message = self._preview_status_message
             self._preview_needs_redraw = False
 
@@ -360,6 +438,8 @@ class FaceCaptureApp:
                 crop_settings=self._get_crop_settings(),
                 output_size=self._config.output_size,
                 face_box=face_box,
+                face_boxes=face_boxes,
+                selected_face_index=selected_face_index,
                 status_message=status_message,
             )
 
@@ -373,6 +453,8 @@ class FaceCaptureApp:
             self._preview_frame = None
             self._preview_scene_name = ""
             self._preview_face_box = None
+            self._preview_face_boxes = []
+            self._selected_face_index = 0
             self._preview_status_message = None
             self._preview_needs_redraw = False
             self._preview_next_refresh_at = 0.0
@@ -442,7 +524,64 @@ def load_app_config(config_path: Path) -> AppConfig:
         output_dir=Path(str(config_data["output"]["dir"])),
         output_size=int(config_data["output"]["size"]),
         failed_dir=Path(str(config_data["output"]["failed_dir"])),
+        detector_backend=str(config_data["detector"].get("backend", "yolo")),
+        model_path=Path(str(config_data["assets"].get("anime_face_model", ""))),
         cascade_path=Path(str(config_data["assets"]["anime_face_cascade"])),
+        detector_confidence=float(config_data["detector"].get("confidence", 0.35)),
+        detector_iou=float(config_data["detector"].get("iou", 0.5)),
+        detector_image_size=int(config_data["detector"].get("image_size", 960)),
+        detector_preview_image_size=int(
+            config_data["detector"].get("preview_image_size", 640)
+        ),
+        detector_device=normalize_optional_string(
+            config_data["detector"].get("device", "cuda:0")
+        ),
+        fallback_to_cascade=bool(config_data["detector"].get("fallback_to_cascade", True)),
+    )
+
+
+def build_detector(config: AppConfig, *, fast: bool) -> Any:
+    backend = config.detector_backend.lower()
+    if backend == "yolo":
+        settings = YoloDetectorSettings(
+            confidence=config.detector_confidence,
+            iou=config.detector_iou,
+            image_size=(
+                config.detector_preview_image_size if fast else config.detector_image_size
+            ),
+            device=config.detector_device,
+        )
+        try:
+            return YoloAnimeFaceDetector(config.model_path, settings)
+        except Exception:
+            if not config.fallback_to_cascade:
+                raise
+            print(
+                "YOLO anime face model unavailable; falling back to "
+                f"cascade detector at {config.cascade_path}."
+            )
+
+    if backend not in {"cascade", "yolo"}:
+        raise ValueError(f"Unsupported detector backend: {config.detector_backend}")
+
+    if not fast:
+        return AnimeFaceDetector(config.cascade_path)
+
+    return AnimeFaceDetector(
+        config.cascade_path,
+        DetectorSettings(
+            scale_factor=1.07,
+            min_neighbors=5,
+            min_size=(24, 24),
+            min_size_ratio=0.055,
+            fallback_min_neighbors=5,
+            fallback_min_size_ratio=0.055,
+            upscale_factor=1.0,
+            retry_angles=(),
+            min_area_ratio=0.0015,
+            lower_region_start_ratio=0.78,
+            lower_region_min_area_ratio=0.01,
+        ),
     )
 
 
@@ -474,6 +613,21 @@ def deep_merge(defaults: dict[str, Any], overrides: dict[str, Any]) -> dict[str,
         if key not in merged:
             merged[key] = override_value
     return merged
+
+
+def normalize_optional_string(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text or text.lower() in {"none", "auto"}:
+        return None
+    return text
+
+
+def clamp_face_index(index: int, face_count: int) -> int:
+    if face_count <= 0:
+        return 0
+    return min(max(index, 0), face_count - 1)
 
 
 if __name__ == "__main__":

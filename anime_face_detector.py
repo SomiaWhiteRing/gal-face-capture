@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import cv2
 import numpy as np
@@ -15,6 +16,10 @@ def select_largest_face(boxes: list[FaceBox]) -> FaceBox | None:
     if not boxes:
         return None
     return max(boxes, key=lambda box: box[2] * box[3])
+
+
+def sort_faces_for_selection(boxes: list[FaceBox]) -> list[FaceBox]:
+    return sorted(boxes, key=lambda box: (box[0] + (box[2] / 2.0), -box[2] * box[3]))
 
 
 def filter_face_candidates(
@@ -82,6 +87,109 @@ class DetectorSettings:
     roi_min_size_ratio: float = 0.055
 
 
+@dataclass(slots=True)
+class YoloDetectorSettings:
+    confidence: float = 0.35
+    iou: float = 0.5
+    image_size: int = 960
+    device: str | None = "cuda:0"
+    max_detections: int = 8
+    min_area_ratio: float = 0.0015
+    lower_region_start_ratio: float = 0.78
+    lower_region_min_area_ratio: float = 0.01
+
+
+class YoloAnimeFaceDetector:
+    def __init__(
+        self,
+        model_path: Path,
+        settings: YoloDetectorSettings | None = None,
+    ) -> None:
+        self._model_path = Path(model_path)
+        if not self._model_path.exists():
+            raise FileNotFoundError(
+                f"YOLO anime face model not found: {self._model_path}. "
+                "Run scripts/download_anime_face_model.py first."
+            )
+        self._settings = settings or YoloDetectorSettings()
+        self._model = self._load_model(self._model_path)
+        self._warmed_up = False
+
+    def detect_largest_face(self, image: np.ndarray) -> FaceBox | None:
+        return select_largest_face(self.detect_faces(image))
+
+    def detect_largest_face_fast(self, image: np.ndarray) -> FaceBox | None:
+        return select_largest_face(self.detect_faces(image))
+
+    def detect_faces(self, image: np.ndarray) -> list[FaceBox]:
+        boxes = self._predict_boxes(image)
+        filtered = filter_face_candidates(
+            boxes,
+            image.shape,
+            min_area_ratio=self._settings.min_area_ratio,
+            lower_region_start_ratio=self._settings.lower_region_start_ratio,
+            lower_region_min_area_ratio=self._settings.lower_region_min_area_ratio,
+        )
+        return sort_faces_for_selection(filtered)
+
+    def _predict_boxes(self, image: np.ndarray) -> list[FaceBox]:
+        if not self._warmed_up:
+            self._warm_up(image)
+            self._warmed_up = True
+
+        results = self._model.predict(
+            image,
+            conf=self._settings.confidence,
+            iou=self._settings.iou,
+            imgsz=self._settings.image_size,
+            device=self._settings.device,
+            max_det=self._settings.max_detections,
+            verbose=False,
+        )
+        if not results:
+            return []
+
+        result = results[0]
+        result_boxes = getattr(result, "boxes", None)
+        if result_boxes is None or result_boxes.xyxy is None:
+            return []
+
+        image_height, image_width = image.shape[:2]
+        boxes: list[FaceBox] = []
+        for xyxy in result_boxes.xyxy.cpu().numpy():
+            left, top, right, bottom = xyxy[:4]
+            x = max(0, min(image_width - 1, int(round(left))))
+            y = max(0, min(image_height - 1, int(round(top))))
+            width = max(1, min(image_width - x, int(round(right - left))))
+            height = max(1, min(image_height - y, int(round(bottom - top))))
+            boxes.append((x, y, width, height))
+        return boxes
+
+    @staticmethod
+    def _load_model(model_path: Path) -> Any:
+        try:
+            from ultralytics import YOLO
+        except ImportError as error:
+            raise RuntimeError(
+                "YOLO anime face detection requires the 'ultralytics' package. "
+                "Install dependencies with: pip install -r requirements.txt"
+            ) from error
+
+        return YOLO(str(model_path))
+
+    def _warm_up(self, image: np.ndarray) -> None:
+        warmup_image = np.zeros_like(image[:64, :64])
+        self._model.predict(
+            warmup_image,
+            conf=self._settings.confidence,
+            iou=self._settings.iou,
+            imgsz=self._settings.image_size,
+            device=self._settings.device,
+            max_det=1,
+            verbose=False,
+        )
+
+
 class AnimeFaceDetector:
     def __init__(
         self,
@@ -97,6 +205,9 @@ class AnimeFaceDetector:
             )
 
     def detect_largest_face(self, image: np.ndarray) -> FaceBox | None:
+        return select_largest_face(self.detect_faces(image))
+
+    def detect_faces(self, image: np.ndarray) -> list[FaceBox]:
         gray = self._prepare_gray(image)
 
         attempts = (
@@ -129,10 +240,13 @@ class AnimeFaceDetector:
                 lower_region_min_area_ratio=self._settings.lower_region_min_area_ratio,
             )
             if filtered:
-                return select_largest_face(filtered)
-        return None
+                return sort_faces_for_selection(filtered)
+        return []
 
     def detect_largest_face_fast(self, image: np.ndarray) -> FaceBox | None:
+        return select_largest_face(self.detect_faces_fast(image))
+
+    def detect_faces_fast(self, image: np.ndarray) -> list[FaceBox]:
         gray = self._prepare_gray(image)
         attempts = (
             self._detect_roi(gray),
@@ -147,8 +261,8 @@ class AnimeFaceDetector:
                 lower_region_min_area_ratio=self._settings.lower_region_min_area_ratio,
             )
             if filtered:
-                return select_largest_face(filtered)
-        return None
+                return sort_faces_for_selection(filtered)
+        return []
 
     def _prepare_gray(self, image: np.ndarray) -> np.ndarray:
         gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)

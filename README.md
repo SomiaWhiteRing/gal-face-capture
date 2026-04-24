@@ -11,7 +11,15 @@ Windows-only Python script that grabs the current OBS program scene, detects the
 python -m pip install -r requirements.txt
 ```
 
-3. Copy `config.example.toml` to `config.toml` if you want custom settings.
+3. Download the YOLOv8 anime-face model:
+
+```powershell
+python scripts/download_anime_face_model.py
+```
+
+4. Copy `config.example.toml` to `config.toml` if you want custom settings.
+
+The default detector is now `Fuyucch1/yolov8_animeface`, which is trained for anime faces and avoids many LBP cascade false positives on hair, UI, and background shapes. The old `lbpcascade_animeface.xml` detector is still kept as a fallback.
 
 ## Usage
 
@@ -34,9 +42,10 @@ Default hotkeys:
 
 When debug mode is enabled, the script captures these keys and applies the new crop values to future captures immediately:
 
-- `Left/Right`: `crop.offset_x -=/+ 0.02`
-- `Up/Down`: `crop.offset_y -=/+ 0.02`
-- `PageUp/PageDown`: `crop.scale +=/- 0.1`
+- `Numpad4/Numpad6`: `crop.offset_x -=/+ 0.02`
+- `Numpad8/Numpad2`: `crop.offset_y -=/+ 0.02`
+- `Numpad9/Numpad3`: `crop.scale +=/- 0.1`
+- `Numpad1/Numpad7`: switch between detected characters in the current preview frame
 - Hold `Shift` for 5x steps
 - Hold `Ctrl` for 0.5x steps
 
@@ -66,7 +75,17 @@ dir = "captures"
 size = 180
 failed_dir = "captures/_failed"
 
+[detector]
+backend = "yolo"
+confidence = 0.35
+iou = 0.5
+image_size = 960
+preview_image_size = 640
+device = "cuda:0"
+fallback_to_cascade = true
+
 [assets]
+anime_face_model = "assets/yolov8x6_animeface.pt"
 anime_face_cascade = "assets/lbpcascade_animeface.xml"
 ```
 
@@ -83,9 +102,12 @@ anime_face_cascade = "assets/lbpcascade_animeface.xml"
 - OBS 28+ already includes obs-websocket. This project connects to `127.0.0.1:4455` by default.
 - If OBS or the game is running as Administrator, run this script with the same privilege level or the global hotkey may not fire.
 - When face detection fails, the raw screenshot is saved into `captures/_failed` for tuning.
-- Debug mode suppresses arrow keys and `PageUp/PageDown` so those keys do not reach the game or OBS while tuning.
+- Debug mode suppresses `Numpad1/4/6/7/8/2/9/3` so those keys do not reach the game or OBS while tuning.
 - Debug mode opens a live preview window: yellow shows the detected face, green shows the final crop, and the top-right thumbnail shows the resulting `180x180` output.
-- The detector ignores very small bottom-of-screen candidates, which reduces false positives from HUD elements such as the microphone badge.
+- YOLO settings live under `[detector]`; raise `confidence` to reduce false positives, or lower it if small/partial faces are missed.
+- `device = "cuda:0"` uses the first NVIDIA GPU; set it to `"cpu"` if CUDA is unavailable.
+- `preview_image_size` keeps debug preview responsive while full captures use `image_size`.
+- Set `detector.backend = "cascade"` to force the old LBP detector for comparison.
 
 ## Tests
 

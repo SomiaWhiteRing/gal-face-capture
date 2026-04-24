@@ -2,6 +2,7 @@ from anime_face_detector import (
     filter_face_candidates,
     resolve_region,
     select_largest_face,
+    sort_faces_for_selection,
 )
 
 
@@ -17,6 +18,20 @@ def test_select_largest_face_returns_biggest_box() -> None:
 
 def test_select_largest_face_handles_empty_input() -> None:
     assert select_largest_face([]) is None
+
+
+def test_sort_faces_for_selection_orders_left_to_right() -> None:
+    boxes = [
+        (200, 10, 40, 40),
+        (20, 10, 80, 80),
+        (120, 10, 30, 30),
+    ]
+
+    assert sort_faces_for_selection(boxes) == [
+        (20, 10, 80, 80),
+        (120, 10, 30, 30),
+        (200, 10, 40, 40),
+    ]
 
 
 def test_filter_face_candidates_rejects_small_lower_ui_false_positive() -> None:

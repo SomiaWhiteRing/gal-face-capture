@@ -2,7 +2,7 @@ hotkey = "num 5"
 # Runtime hotkeys:
 # - Numpad5 captures an image.
 # - Numpad0 toggles debug mode.
-# - In debug mode, Left/Right/Up/Down/PageUp/PageDown update crop values
+# - In debug mode, Numpad4/6/8/2 and Numpad9/3 update crop values
 #   for future captures and immediately write them into config.toml.
 
 [obs]
@@ -17,9 +17,9 @@ scale = 2.2
 # Positive offset_x moves the face right in the final image.
 # Positive offset_y moves the face down in the final image.
 # Debug mode key steps:
-# - Left/Right: offset_x -/+ 0.02
-# - Up/Down: offset_y -/+ 0.02
-# - PageUp/PageDown: scale +/- 0.1
+# - Numpad4/Numpad6: offset_x -/+ 0.02
+# - Numpad8/Numpad2: offset_y -/+ 0.02
+# - Numpad9/Numpad3: scale +/- 0.1
 # - Hold Shift for 5x steps, Ctrl for 0.5x steps.
 offset_x = 0.0
 offset_y = 0.0
@@ -29,5 +29,17 @@ dir = "captures"
 size = 180
 failed_dir = "captures/_failed"
 
+[detector]
+# YOLOv8 anime-face detector is much more robust than the legacy LBP cascade.
+# First run: python scripts/download_anime_face_model.py
+backend = "yolo"
+confidence = 0.35
+iou = 0.5
+image_size = 960
+preview_image_size = 640
+device = "cuda:0"
+fallback_to_cascade = true
+
 [assets]
+anime_face_model = "assets/yolov8x6_animeface.pt"
 anime_face_cascade = "assets/lbpcascade_animeface.xml"

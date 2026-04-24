@@ -23,20 +23,36 @@ def build_debug_preview_frame(
     crop_settings: CropSettings,
     output_size: int,
     face_box: FaceBox | None,
+    face_boxes: Sequence[FaceBox] | None = None,
+    selected_face_index: int = 0,
     status_message: str | None = None,
 ) -> np.ndarray:
     preview = frame.copy()
+    boxes = list(face_boxes or ([] if face_box is None else [face_box]))
 
-    if face_box is not None:
-        face_x, face_y, face_width, face_height = face_box
+    for index, candidate_box in enumerate(boxes):
+        face_x, face_y, face_width, face_height = candidate_box
+        color = (0, 215, 255) if index == selected_face_index else (180, 180, 180)
+        thickness = 3 if index == selected_face_index else 2
         cv2.rectangle(
             preview,
             (face_x, face_y),
             (face_x + face_width, face_y + face_height),
-            (0, 215, 255),
-            3,
+            color,
+            thickness,
+        )
+        cv2.putText(
+            preview,
+            str(index + 1),
+            (face_x, max(18, face_y - 8)),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.7,
+            color,
+            2,
+            cv2.LINE_AA,
         )
 
+    if face_box is not None:
         crop_left, crop_top, crop_side = compute_square_crop(
             frame.shape,
             face_box,
@@ -65,6 +81,8 @@ def build_debug_preview_frame(
         f"Crop: {format_crop_settings(crop_settings)}",
         "Yellow = detected face, Green = final crop",
     ]
+    if boxes:
+        lines.append(f"Character: {selected_face_index + 1}/{len(boxes)} (Numpad1/7)")
     if status_message:
         lines.append(status_message)
 
