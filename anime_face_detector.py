@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -10,6 +11,7 @@ import numpy as np
 
 FaceBox = tuple[int, int, int, int]
 RegionRatio = tuple[float, float, float, float]
+LOGGER = logging.getLogger(__name__)
 
 
 def select_largest_face(boxes: list[FaceBox]) -> FaceBox | None:
@@ -114,6 +116,14 @@ class YoloAnimeFaceDetector:
         self._settings = settings or YoloDetectorSettings()
         self._model = self._load_model(self._model_path)
         self._warmed_up = False
+        LOGGER.info(
+            "Loaded YOLO anime face detector model=%s device=%s image_size=%s confidence=%.3f iou=%.3f",
+            self._model_path,
+            self._settings.device,
+            self._settings.image_size,
+            self._settings.confidence,
+            self._settings.iou,
+        )
 
     def detect_largest_face(self, image: np.ndarray) -> FaceBox | None:
         return select_largest_face(self.detect_faces(image))
@@ -163,6 +173,7 @@ class YoloAnimeFaceDetector:
             width = max(1, min(image_width - x, int(round(right - left))))
             height = max(1, min(image_height - y, int(round(bottom - top))))
             boxes.append((x, y, width, height))
+        LOGGER.debug("YOLO predicted boxes=%s", boxes)
         return boxes
 
     @staticmethod
@@ -203,6 +214,7 @@ class AnimeFaceDetector:
             raise FileNotFoundError(
                 f"Failed to load anime face cascade from {self._cascade_path}"
             )
+        LOGGER.info("Loaded cascade anime face detector path=%s", self._cascade_path)
 
     def detect_largest_face(self, image: np.ndarray) -> FaceBox | None:
         return select_largest_face(self.detect_faces(image))

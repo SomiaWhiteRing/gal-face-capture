@@ -29,6 +29,13 @@ dir = "captures"
 size = 180
 failed_dir = "captures/_failed"
 
+[logging]
+path = "logs/game-face-capture.log"
+level = "INFO"
+console = true
+max_bytes = 1000000
+backup_count = 3
+
 [detector]
 # YOLOv8 anime-face detector is much more robust than the legacy LBP cascade.
 # First run: python scripts/download_anime_face_model.py
@@ -38,6 +45,12 @@ iou = 0.5
 image_size = 960
 preview_image_size = 640
 device = "cuda:0"
+stabilize_iou = 0.25
+stabilize_center_ratio = 0.6
+stabilize_similarity = 0.72
+stabilize_missing_frames = 4
+preview_render_fps = 60
+preview_detection_interval = 0.0
 fallback_to_cascade = true
 
 [assets]

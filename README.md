@@ -42,7 +42,7 @@ Default hotkeys:
 
 When debug mode is enabled, the script captures these keys and applies the new crop values to future captures immediately:
 
-- `Numpad4/Numpad6`: `crop.offset_x -=/+ 0.02`
+- `Numpad4/Numpad6`: `crop.offset_x +=/- 0.02`
 - `Numpad8/Numpad2`: `crop.offset_y -=/+ 0.02`
 - `Numpad9/Numpad3`: `crop.scale +=/- 0.1`
 - `Numpad1/Numpad7`: switch between detected characters in the current preview frame
@@ -75,6 +75,13 @@ dir = "captures"
 size = 180
 failed_dir = "captures/_failed"
 
+[logging]
+path = "logs/game-face-capture.log"
+level = "INFO"
+console = true
+max_bytes = 1000000
+backup_count = 3
+
 [detector]
 backend = "yolo"
 confidence = 0.35
@@ -82,6 +89,12 @@ iou = 0.5
 image_size = 960
 preview_image_size = 640
 device = "cuda:0"
+stabilize_iou = 0.25
+stabilize_center_ratio = 0.6
+stabilize_similarity = 0.72
+stabilize_missing_frames = 4
+preview_render_fps = 60
+preview_detection_interval = 0.0
 fallback_to_cascade = true
 
 [assets]
@@ -102,12 +115,15 @@ anime_face_cascade = "assets/lbpcascade_animeface.xml"
 - OBS 28+ already includes obs-websocket. This project connects to `127.0.0.1:4455` by default.
 - If OBS or the game is running as Administrator, run this script with the same privilege level or the global hotkey may not fire.
 - When face detection fails, the raw screenshot is saved into `captures/_failed` for tuning.
-- Debug mode suppresses `Numpad1/4/6/7/8/2/9/3` so those keys do not reach the game or OBS while tuning.
+- Debug mode only listens to real numpad keys for `Numpad1/4/6/7/8/2/9/3`; main keyboard digits and arrow keys are ignored.
 - Debug mode opens a live preview window: yellow shows the detected face, green shows the final crop, and the top-right thumbnail shows the resulting `180x180` output.
 - YOLO settings live under `[detector]`; raise `confidence` to reduce false positives, or lower it if small/partial faces are missed.
 - `device = "cuda:0"` uses the first NVIDIA GPU; set it to `"cpu"` if CUDA is unavailable.
 - `preview_image_size` keeps debug preview responsive while full captures use `image_size`.
+- `stabilize_iou`, `stabilize_center_ratio`, `stabilize_similarity`, and `stabilize_missing_frames` keep the debug box steady when small animated UI elements affect detection.
+- `preview_render_fps = 60` makes the debug window repaint at 60 FPS; `preview_detection_interval = 0.0` starts the next OBS screenshot/detection as soon as the previous one finishes.
 - Set `detector.backend = "cascade"` to force the old LBP detector for comparison.
+- Logs are written to `logs/game-face-capture.log`; keep `logging.level = "INFO"` while diagnosing preview, hotkey, or detector issues.
 
 ## Tests
 
