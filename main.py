@@ -251,9 +251,23 @@ class FaceCaptureApp:
         started_at = time.perf_counter()
         try:
             LOGGER.info("Capture pipeline started")
-            scene_name, frame = self._capture_program_frame()
-            LOGGER.debug("Captured program frame scene=%s shape=%s", scene_name, getattr(frame, "shape", None))
-            face_box = self._detect_largest_face(frame)
+            debug_source = self._get_debug_preview_crop_source()
+            if debug_source is None:
+                scene_name, frame = self._capture_program_frame()
+                LOGGER.debug(
+                    "Captured program frame scene=%s shape=%s",
+                    scene_name,
+                    getattr(frame, "shape", None),
+                )
+                face_box = self._detect_largest_face(frame)
+            else:
+                scene_name, frame, face_box = debug_source
+                LOGGER.debug(
+                    "Using debug preview crop source scene=%s shape=%s face_box=%s",
+                    scene_name,
+                    getattr(frame, "shape", None),
+                    face_box,
+                )
             if face_box is None:
                 failed_path = build_timestamped_path(self._config.failed_dir)
                 save_png(frame, failed_path)
@@ -270,15 +284,12 @@ class FaceCaptureApp:
                 return False
 
             crop_settings = self._get_crop_settings()
-            square_crop = compute_square_crop(
-                frame.shape,
+            resized, square_crop = build_face_crop(
+                frame,
                 face_box,
-                scale=crop_settings.scale,
-                offset_x=crop_settings.offset_x,
-                offset_y=crop_settings.offset_y,
+                crop_settings,
+                self._config.output_size,
             )
-            cropped = crop_square(frame, square_crop)
-            resized = resize_to_square(cropped, self._config.output_size)
 
             output_path = build_timestamped_path(self._config.output_dir)
             save_png(resized, output_path)
@@ -296,6 +307,20 @@ class FaceCaptureApp:
             LOGGER.exception("Capture pipeline failed elapsed_ms=%.1f", elapsed_ms(started_at))
             print(f"Capture pipeline failed: {error}")
             return False
+
+    def _get_debug_preview_crop_source(self) -> tuple[str, Any, FaceBox] | None:
+        with self._preview_lock:
+            if (
+                not self._debug_enabled
+                or self._preview_frame is None
+                or self._preview_face_box is None
+            ):
+                return None
+            return (
+                self._preview_scene_name,
+                self._preview_frame.copy(),
+                self._preview_face_box,
+            )
 
     def _toggle_debug_mode(self) -> None:
         self._debug_enabled = not self._debug_enabled
@@ -839,6 +864,23 @@ def resolve_preview_render_interval(fps: float) -> float:
     if fps <= 0:
         fps = DEFAULT_PREVIEW_RENDER_FPS
     return 1.0 / fps
+
+
+def build_face_crop(
+    frame: Any,
+    face_box: FaceBox,
+    crop_settings: CropSettings,
+    output_size: int,
+) -> tuple[Any, tuple[int, int, int]]:
+    square_crop = compute_square_crop(
+        frame.shape,
+        face_box,
+        scale=crop_settings.scale,
+        offset_x=crop_settings.offset_x,
+        offset_y=crop_settings.offset_y,
+    )
+    cropped = crop_square(frame, square_crop)
+    return resize_to_square(cropped, output_size), square_crop
 
 
 def stabilize_face_boxes(
